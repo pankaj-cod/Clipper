@@ -6,7 +6,7 @@ WORKDIR /app
 # ── Stage 2: Dependencies ────────────────────────────────────
 FROM base AS deps
 COPY package.json package-lock.json* ./
-RUN npm ci
+RUN npm install
 
 # ── Stage 3: Development ─────────────────────────────────────
 FROM base AS development

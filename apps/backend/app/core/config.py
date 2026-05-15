@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     # ── AI / ML ──────────────────────────────────────────────────
     OPENAI_API_KEY: str = ""
     ANTHROPIC_API_KEY: str = ""
+    GEMINI_API_KEY: str = ""
     HUGGINGFACE_API_KEY: str = ""
     WHISPER_MODEL: str = "base"
     SENTENCE_TRANSFORMER_MODEL: str = "all-MiniLM-L6-v2"
@@ -57,13 +58,21 @@ class Settings(BaseSettings):
     JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 30
 
     # ── CORS ─────────────────────────────────────────────────────
-    ALLOWED_ORIGINS: List[str] = ["http://localhost:3000"]
+    ALLOWED_ORIGINS: str | List[str] = ["http://localhost:3000"]
 
     @field_validator("ALLOWED_ORIGINS", mode="before")
     @classmethod
     def parse_cors_origins(cls, v):
         if isinstance(v, str):
-            return [origin.strip() for origin in v.split(",")]
+            # If it's a JSON array string, pydantic might pass it as a raw string if it failed to json decode, or the user wrote a comma separated string.
+            import json
+            try:
+                parsed = json.loads(v)
+                if isinstance(parsed, list):
+                    return parsed
+            except Exception:
+                pass
+            return [origin.strip() for origin in v.split(",") if origin.strip()]
         return v
 
 

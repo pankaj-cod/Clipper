@@ -47,8 +47,14 @@ async def upload_video(
     upload_dir.mkdir(parents=True, exist_ok=True)
     dest = upload_dir / safe_name
 
-    # Stream to disk
+    # Stream to disk in chunks
     file_size = 0
+    total_size = getattr(file, "size", None)
+    last_reported_progress = 0
+
+    from app.websockets.manager import manager, make_event
+    import asyncio
+
     async with aiofiles.open(dest, "wb") as out:
         while chunk := await file.read(1024 * 1024):  # 1 MB chunks
             file_size += len(chunk)
@@ -57,6 +63,18 @@ async def upload_video(
                 dest.unlink(missing_ok=True)
                 raise HTTPException(status_code=413, detail="File too large (max 5 GB)")
             await out.write(chunk)
+            
+            # Broadcast progress every 5%
+            if total_size:
+                progress = int((file_size / total_size) * 100)
+                if progress - last_reported_progress >= 5:
+                    last_reported_progress = progress
+                    asyncio.create_task(
+                        manager.broadcast(
+                            project_id, 
+                            make_event("clip.upload.progress", {"clip_id": clip_id, "progress": progress})
+                        )
+                    )
 
     logger.info("upload.complete", clip_id=clip_id, size=file_size)
 

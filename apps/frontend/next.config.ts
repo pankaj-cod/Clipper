@@ -1,5 +1,10 @@
 import type { NextConfig } from "next";
 
+// NEXT_PUBLIC_ vars are injected at build/start time, but next.config.ts is
+// evaluated before that injection in some environments. Use a plain env var
+// (without NEXT_PUBLIC_) for server-side config like rewrites, with a fallback.
+const API_URL = process.env.INTERNAL_API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+
 const nextConfig: NextConfig = {
   output: "standalone",
   reactStrictMode: true,
@@ -15,7 +20,7 @@ const nextConfig: NextConfig = {
     return [
       {
         source: "/api/backend/:path*",
-        destination: `${process.env.NEXT_PUBLIC_API_URL}/api/v1/:path*`,
+        destination: `${API_URL}/api/v1/:path*`,
       },
     ];
   },
