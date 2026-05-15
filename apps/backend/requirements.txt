@@ -1,0 +1,69 @@
+# ── Core Framework ────────────────────────────────────────────
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+pydantic==2.9.2
+pydantic-settings==2.5.2
+python-multipart==0.0.12
+
+# ── Database ─────────────────────────────────────────────────
+sqlalchemy[asyncio]==2.0.35
+asyncpg==0.29.0
+alembic==1.13.3
+pgvector==0.3.5
+psycopg2-binary==2.9.9
+
+# ── Cache / Queue ────────────────────────────────────────────
+redis[hiredis]==5.1.1
+celery[redis]==5.4.0
+kombu==5.3.7
+flower==2.0.1
+
+# ── Auth & Security ──────────────────────────────────────────
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+python-dotenv==1.0.1
+
+# ── HTTP Client ───────────────────────────────────────────────
+httpx==0.27.2
+aiofiles==24.1.0
+aiohttp==3.10.8
+
+# ── WebSocket ────────────────────────────────────────────────
+websockets==13.1
+
+# ── AI / ML ──────────────────────────────────────────────────
+langchain==0.3.4
+langchain-openai==0.2.3
+langchain-anthropic==0.2.3
+langchain-community==0.3.4
+langgraph==0.2.35
+openai==1.51.2
+anthropic==0.36.1
+sentence-transformers==3.2.1
+transformers==4.45.2
+torch==2.4.1
+
+# ── Speech / Audio ───────────────────────────────────────────
+whisperx==3.3.1
+faster-whisper==1.0.3
+
+# ── Video Processing ─────────────────────────────────────────
+ffmpeg-python==0.2.0
+Pillow==10.4.0
+imageio==2.35.1
+imageio-ffmpeg==0.5.1
+moviepy==1.0.3
+
+# ── Storage ──────────────────────────────────────────────────
+boto3==1.35.30
+botocore==1.35.30
+
+# ── Utilities ────────────────────────────────────────────────
+tenacity==9.0.0
+structlog==24.4.0
+rich==13.9.2
+typer==0.12.5
+python-slugify==8.0.4
+shortuuid==1.0.13
+numpy==1.26.4
+pandas==2.2.3
