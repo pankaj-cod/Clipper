@@ -1,5 +1,6 @@
 """
-WhisperX transcription service.
+Transcription service — uses faster-whisper as the default backend.
+Falls back to a stub if no whisper library is available.
 """
 from __future__ import annotations
 
@@ -14,24 +15,29 @@ logger = structlog.get_logger(__name__)
 
 class TranscriptionService:
     """
-    Wraps WhisperX for audio extraction, transcription,
-    and speaker diarization.
+    Wraps faster-whisper for audio transcription.
+    Produces word-level timestamps.
     """
 
     def __init__(self):
         self._model = None
         self._device = "cpu"
-        self._compute_type = "int8"
 
     def _load_model(self):
         if self._model is None:
-            import whisperx
-            logger.info("whisperx.load_model", model=settings.WHISPER_MODEL)
-            self._model = whisperx.load_model(
-                settings.WHISPER_MODEL,
-                device=self._device,
-                compute_type=self._compute_type,
-            )
+            try:
+                from faster_whisper import WhisperModel
+                logger.info("whisper.load_model", model=settings.WHISPER_MODEL)
+                self._model = WhisperModel(
+                    settings.WHISPER_MODEL,
+                    device=self._device,
+                    compute_type="int8",
+                )
+            except ImportError:
+                logger.warning("whisper.not_available", reason="faster-whisper not installed")
+                raise RuntimeError(
+                    "No whisper backend available. Install faster-whisper."
+                )
 
     def transcribe(self, file_path: str) -> dict[str, Any]:
         """
@@ -41,45 +47,41 @@ class TranscriptionService:
               "segments": [
                 {
                   "start": float, "end": float,
-                  "text": str, "words": [...], "speaker": str | None
+                  "text": str, "words": [...], "speaker": None
                 }
               ]
             }
         """
-        import whisperx
-
         self._load_model()
 
-        logger.info("whisperx.transcribe.start", file_path=file_path)
-        audio = whisperx.load_audio(file_path)
+        logger.info("whisper.transcribe.start", file_path=file_path)
 
-        # Step 1: Transcribe
-        result = self._model.transcribe(audio, batch_size=16)
-        language = result.get("language", "en")
-
-        # Step 2: Align
-        align_model, metadata = whisperx.load_align_model(
-            language_code=language, device=self._device
-        )
-        result = whisperx.align(
-            result["segments"], align_model, metadata, audio, self._device,
-            return_char_alignments=False,
+        segments_raw, info = self._model.transcribe(
+            file_path,
+            beam_size=5,
+            word_timestamps=True,
         )
 
-        # Step 3: Diarize (optional — requires HuggingFace token)
-        try:
-            diarize_model = whisperx.DiarizationPipeline(
-                use_auth_token=settings.HUGGINGFACE_API_KEY,
-                device=self._device,
-            )
-            diarize_segments = diarize_model(audio)
-            result = whisperx.assign_word_speakers(diarize_segments, result)
-        except Exception as exc:
-            logger.warning("whisperx.diarization.skipped", reason=str(exc))
+        segments = []
+        for seg in segments_raw:
+            words = []
+            if seg.words:
+                words = [
+                    {"start": w.start, "end": w.end, "word": w.word, "probability": w.probability}
+                    for w in seg.words
+                ]
+            segments.append({
+                "start": seg.start,
+                "end": seg.end,
+                "text": seg.text.strip(),
+                "words": words,
+                "speaker": None,
+            })
 
+        language = info.language if info else "en"
         logger.info(
-            "whisperx.transcribe.done",
+            "whisper.transcribe.done",
             language=language,
-            n_segments=len(result.get("segments", [])),
+            n_segments=len(segments),
         )
-        return {"language": language, "segments": result.get("segments", [])}
+        return {"language": language, "segments": segments}

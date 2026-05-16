@@ -1,8 +1,121 @@
-import type { Metadata } from "next";
+"use client";
 
-export const metadata: Metadata = { title: "Editor" };
+import { useState, useEffect, useCallback, useRef, Suspense } from "react";
+import { useSearchParams } from "next/navigation";
+import { UploadZone } from "@/components/upload/UploadZone";
+import { ClipCard } from "@/components/editor/ClipCard";
+import { TimelineEngine, usePlaybackSync } from "@/components/editor/TimelineEngine";
+import { useEditorStore } from "@/store/editor.store";
+import apiClient from "@/lib/api";
+import type { Clip } from "@/types/api";
+import { nanoid } from "nanoid";
 
-export default function EditorPage() {
+function Editor() {
+  const searchParams = useSearchParams();
+  const projectId = searchParams.get("project");
+  const setProjectId = useEditorStore((s) => s.setProjectId);
+  const clips = useEditorStore((s) => s.clips);
+  const addClip = useEditorStore((s) => s.addClip);
+  const selectedClipId = useEditorStore((s) => s.selectedClipId);
+  const selectClip = useEditorStore((s) => s.selectClip);
+  const timelineClips = useEditorStore((s) => s.timelineClips);
+  const addTimelineClip = useEditorStore((s) => s.addTimelineClip);
+  const isPlaying = useEditorStore((s) => s.isPlaying);
+  const setIsPlaying = useEditorStore((s) => s.setIsPlaying);
+  const [showUpload, setShowUpload] = useState(false);
+  const [mediaClips, setMediaClips] = useState<Clip[]>([]);
+  const [loadingClips, setLoadingClips] = useState(false);
+
+  const videoRef = useRef<HTMLVideoElement>(null);
+  usePlaybackSync(videoRef);
+
+  useEffect(() => {
+    if (projectId) {
+      setProjectId(projectId);
+    }
+  }, [projectId, setProjectId]);
+
+  // Fetch clips from backend for this project
+  const fetchClips = useCallback(async () => {
+    if (!projectId) return;
+    setLoadingClips(true);
+    try {
+      const { data } = await apiClient.get<Clip[]>(`/clips/${projectId}`);
+      // Backend returns original_filename as 'filename'; normalize for ClipCard
+      const normalized = data.map((c) => ({
+        ...c,
+        original_filename: c.original_filename ?? c.filename,
+      }));
+      setMediaClips(normalized);
+
+      // Sync clips into the editor store (avoid duplicates)
+      data.forEach((clip) => {
+        const exists = useEditorStore.getState().clips.find((c) => c.id === clip.id);
+        if (!exists) {
+          addClip({
+            id: clip.id,
+            projectId: projectId,
+            filename: clip.original_filename ?? clip.filename,
+            duration: clip.duration ?? 0,
+            status: clip.status,
+            thumbnailPath: clip.thumbnail_path ?? undefined,
+            width: clip.width ?? undefined,
+            height: clip.height ?? undefined,
+            fps: clip.fps ?? undefined,
+          });
+        }
+      });
+    } catch (err) {
+      console.error("Failed to fetch clips:", err);
+    } finally {
+      setLoadingClips(false);
+    }
+  }, [projectId, addClip]);
+
+  // Load clips on mount and when projectId changes
+  useEffect(() => {
+    fetchClips();
+  }, [fetchClips]);
+
+  // After upload success: refetch clips
+  const handleUploadSuccess = useCallback(
+    (clipId: string) => {
+      setShowUpload(false);
+      // Give backend a moment to commit the record, then refetch
+      setTimeout(() => fetchClips(), 500);
+    },
+    [fetchClips]
+  );
+
+  // Add clip to timeline when user clicks on a media clip
+  const handleAddToTimeline = useCallback(
+    (clip: Clip) => {
+      selectClip(clip.id);
+
+      // Check if this clip is already on the timeline
+      const alreadyOnTimeline = timelineClips.some((tc) => tc.clipId === clip.id);
+      if (alreadyOnTimeline) return;
+
+      // Calculate start position: place after the last clip on track 0
+      const track0Clips = timelineClips.filter((tc) => tc.trackIndex === 0);
+      const lastEnd = track0Clips.length > 0
+        ? Math.max(...track0Clips.map((tc) => tc.endTime))
+        : 0;
+
+      const duration = clip.duration ?? 10; // default 10s if unknown
+      addTimelineClip({
+        id: nanoid(),
+        clipId: clip.id,
+        trackIndex: 0,
+        startTime: lastEnd,
+        endTime: lastEnd + duration,
+        trimStart: 0,
+        trimEnd: duration,
+      });
+    },
+    [selectClip, timelineClips, addTimelineClip]
+  );
+
   return (
     <div className="flex flex-col h-full">
       {/* Top toolbar */}
@@ -23,40 +136,104 @@ export default function EditorPage() {
         <aside className="w-64 border-r border-white/[0.06] flex flex-col flex-shrink-0">
           <div className="panel-header">
             <span>Media</span>
-            <button className="btn-icon w-7 h-7 text-xs">+</button>
+            <button
+              className="btn-icon w-7 h-7 text-xs"
+              onClick={() => setShowUpload(true)}
+            >
+              +
+            </button>
           </div>
-          <div className="flex-1 flex items-center justify-center text-white/25 text-sm p-4 text-center">
-            Drop videos here or click + to upload
+          <div className="flex-1 overflow-y-auto p-2 space-y-2">
+            {loadingClips && (
+              <div className="flex items-center justify-center py-8">
+                <div className="h-5 w-5 animate-spin rounded-full border-2 border-white/20 border-t-brand-400" />
+              </div>
+            )}
+
+            {!loadingClips && mediaClips.length === 0 && (
+              <div className="flex items-center justify-center text-white/25 text-sm p-4 text-center h-full">
+                Drop videos here or click + to upload
+              </div>
+            )}
+
+            {mediaClips.map((clip) => (
+              <div key={clip.id} className="relative group">
+                <ClipCard
+                  clip={clip}
+                  isSelected={selectedClipId === clip.id}
+                  onSelect={() => handleAddToTimeline(clip)}
+                />
+                {/* "Add to timeline" hint on hover if not already added */}
+                {!timelineClips.some((tc) => tc.clipId === clip.id) && clip.status === "ready" && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity rounded-xl pointer-events-none">
+                    <span className="text-[10px] text-white/80 bg-black/60 px-2 py-1 rounded-md">
+                      Click to add to timeline
+                    </span>
+                  </div>
+                )}
+                {timelineClips.some((tc) => tc.clipId === clip.id) && (
+                  <div className="absolute top-1.5 right-1.5">
+                    <span className="text-[10px] bg-emerald-500/20 text-emerald-400 px-1.5 py-0.5 rounded-full">
+                      On timeline
+                    </span>
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         </aside>
 
         {/* Preview + Timeline */}
         <div className="flex-1 flex flex-col overflow-hidden">
           {/* Video preview */}
-          <div className="flex-1 flex items-center justify-center bg-black min-h-0">
-            <div className="text-white/20 text-sm">No clip selected</div>
+          <div className="flex-1 flex items-center justify-center bg-black min-h-0 relative">
+            {selectedClipId ? (
+              <video
+                ref={videoRef}
+                src={`/api/backend/clips/stream/${selectedClipId}`}
+                className="w-full h-full object-contain"
+                playsInline
+                preload="auto"
+              />
+            ) : (
+              <div className="text-white/20 text-sm">No clip selected</div>
+            )}
           </div>
 
           {/* Playback controls */}
           <div className="flex items-center justify-center gap-4 py-3 border-t border-b border-white/[0.06] bg-surface-1">
             <button className="btn-icon">⏮</button>
-            <button className="btn-icon w-10 h-10 bg-brand-500/20 hover:bg-brand-500/40 text-brand-300">▶</button>
+            <button
+              className="btn-icon w-10 h-10 bg-brand-500/20 hover:bg-brand-500/40 text-brand-300"
+              onClick={() => setIsPlaying(!isPlaying)}
+            >
+              {isPlaying ? "⏸" : "▶"}
+            </button>
             <button className="btn-icon">⏭</button>
-            <span className="text-xs text-white/40 font-mono ml-4">00:00:00 / 00:00:00</span>
+            <span className="text-xs text-white/40 font-mono ml-4">
+              {/* Could add time display here */}
+              00:00:00 / 00:00:00
+            </span>
           </div>
 
           {/* Timeline */}
           <div className="h-48 flex flex-col border-t border-white/[0.06] bg-surface-1 flex-shrink-0">
-            <div className="panel-header py-2 px-3">
-              <span className="text-xs">Timeline</span>
-            </div>
-            <div className="flex-1 px-3 py-2 overflow-x-auto no-scrollbar">
-              <div className="timeline-track min-w-full">
-                <div className="flex items-center justify-center h-full text-white/20 text-xs">
-                  Add clips from the media panel
+            {timelineClips.length > 0 ? (
+              <TimelineEngine />
+            ) : (
+              <>
+                <div className="panel-header py-2 px-3">
+                  <span className="text-xs">Timeline</span>
                 </div>
-              </div>
-            </div>
+                <div className="flex-1 px-3 py-2 overflow-x-auto no-scrollbar">
+                  <div className="timeline-track min-w-full">
+                    <div className="flex items-center justify-center h-full text-white/20 text-xs">
+                      Add clips from the media panel
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -95,6 +272,35 @@ export default function EditorPage() {
           </div>
         </aside>
       </div>
+
+      {/* Upload modal */}
+      {showUpload && projectId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+          <div className="glass-card p-6 w-full max-w-md mx-4 animate-slide-up">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-lg font-semibold text-white">Add Media</h2>
+              <button
+                className="btn-icon w-7 h-7 text-xs text-white/40 hover:text-white"
+                onClick={() => setShowUpload(false)}
+              >
+                ✕
+              </button>
+            </div>
+            <UploadZone
+              projectId={projectId}
+              onSuccess={handleUploadSuccess}
+            />
+          </div>
+        </div>
+      )}
     </div>
+  );
+}
+
+export default function EditorPage() {
+  return (
+    <Suspense fallback={<div className="h-full flex items-center justify-center">Loading editor...</div>}>
+      <Editor />
+    </Suspense>
   );
 }

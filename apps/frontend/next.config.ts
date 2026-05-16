@@ -6,7 +6,8 @@ import type { NextConfig } from "next";
 const API_URL = process.env.INTERNAL_API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 const nextConfig: NextConfig = {
-  output: "standalone",
+  // standalone output is only needed for production Docker deployments
+  ...(process.env.NODE_ENV === "production" ? { output: "standalone" } : {}),
   reactStrictMode: true,
 
   images: {

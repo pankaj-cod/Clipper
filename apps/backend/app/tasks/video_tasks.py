@@ -51,6 +51,33 @@ def process_video_task(self, clip_id: str, file_path: str) -> dict:
         self.update_state(state="PROGRESS", meta={"step": "thumbnail", "progress": 30})
         thumbnail_path = processor.generate_thumbnail()
 
+        # Persist metadata + status back to the Clip record
+        self.update_state(state="PROGRESS", meta={"step": "saving", "progress": 80})
+
+        async def _update_clip():
+            from app.db.session import sessionmanager
+            from app.models.models import Clip as ClipModel
+            from sqlalchemy import select
+
+            await sessionmanager.init()
+            async with sessionmanager.session() as session:
+                result = await session.execute(
+                    select(ClipModel).where(ClipModel.id == clip_id)
+                )
+                clip = result.scalar_one_or_none()
+                if clip:
+                    clip.duration = metadata.get("duration")
+                    clip.width = metadata.get("width")
+                    clip.height = metadata.get("height")
+                    clip.fps = metadata.get("fps")
+                    clip.codec = metadata.get("codec")
+                    clip.thumbnail_path = thumbnail_path
+                    clip.status = "ready"
+
+        import asyncio
+        asyncio.run(_update_clip())
+        logger.info("video_task.clip_updated", clip_id=clip_id, status="ready")
+
         self.update_state(state="PROGRESS", meta={"step": "done", "progress": 100})
 
         # Queue transcription
@@ -62,6 +89,27 @@ def process_video_task(self, clip_id: str, file_path: str) -> dict:
             "thumbnail_path": thumbnail_path,
         }
     except Exception as exc:
+        # Mark clip as error in DB on failure
+        try:
+            async def _mark_error():
+                from app.db.session import sessionmanager
+                from app.models.models import Clip as ClipModel
+                from sqlalchemy import select
+
+                await sessionmanager.init()
+                async with sessionmanager.session() as session:
+                    result = await session.execute(
+                        select(ClipModel).where(ClipModel.id == clip_id)
+                    )
+                    clip = result.scalar_one_or_none()
+                    if clip:
+                        clip.status = "error"
+
+            import asyncio
+            asyncio.run(_mark_error())
+        except Exception:
+            logger.exception("video_task.error_update_failed", clip_id=clip_id)
+
         logger.exception("video_task.error", clip_id=clip_id)
         raise self.retry(exc=exc)
 

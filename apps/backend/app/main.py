@@ -12,7 +12,6 @@ from fastapi.responses import ORJSONResponse
 from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.logging import configure_logging
-from app.db.session import engine
 from app.websockets.manager import websocket_router
 
 configure_logging()
@@ -23,9 +22,19 @@ logger = structlog.get_logger(__name__)
 async def lifespan(app: FastAPI):
     """Application startup / shutdown lifecycle."""
     logger.info("clipper.startup", env=settings.APP_ENV, version="1.0.0")
-    # Startup: initialise DB connection pool, etc.
     from app.db.session import sessionmanager
     await sessionmanager.init()
+
+    # Startup validation: verify DB connectivity
+    try:
+        async with sessionmanager.session() as session:
+            await session.execute(
+                __import__("sqlalchemy").text("SELECT 1")
+            )
+        logger.info("clipper.db.connected")
+    except Exception as exc:
+        logger.error("clipper.db.connection_failed", error=str(exc))
+
     yield
     # Shutdown: close DB pool
     await sessionmanager.close()
@@ -45,9 +54,12 @@ def create_app() -> FastAPI:
     )
 
     # ── Middleware ──────────────────────────────────────────────
+    origins = settings.ALLOWED_ORIGINS
+    if isinstance(origins, str):
+        origins = [o.strip() for o in origins.split(",") if o.strip()]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.ALLOWED_ORIGINS,
+        allow_origins=origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

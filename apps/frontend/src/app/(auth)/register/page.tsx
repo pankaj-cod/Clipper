@@ -2,21 +2,30 @@
 import { useState } from "react";
 import Link from "next/link";
 import { apiClient } from "@/lib/api";
+import { useAuthStore } from "@/store/auth.store";
+import type { TokenResponse } from "@/types/api";
 
 export default function RegisterPage() {
   const [form, setForm] = useState({ email: "", password: "", full_name: "" });
   const [error, setError]   = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const setTokens = useAuthStore((s) => s.setTokens);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setLoading(true);
     try {
-      await apiClient.post("/auth/register", form);
-      window.location.href = "/login";
+      const { data } = await apiClient.post<TokenResponse>("/auth/register", form);
+      setTokens(data.access_token, data.refresh_token, data.user_id);
+      window.location.href = "/projects";
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Registration failed");
+      if (err && typeof err === "object" && "response" in err) {
+        const axiosErr = err as { response?: { data?: { detail?: string } } };
+        setError(axiosErr.response?.data?.detail || "Registration failed");
+      } else {
+        setError(err instanceof Error ? err.message : "Registration failed");
+      }
     } finally {
       setLoading(false);
     }

@@ -28,6 +28,28 @@ async def list_clips(project_id: str, db: DBSession, user_id: CurrentUserId):
     ]
 
 
+@router.get("/stream/{clip_id}")
+async def stream_clip(clip_id: str, db: DBSession):
+    from fastapi.responses import FileResponse
+    result = await db.execute(select(Clip).where(Clip.id == clip_id))
+    clip = result.scalar_one_or_none()
+    if not clip or not clip.storage_path:
+        raise HTTPException(status_code=404, detail="Clip not found")
+    
+    return FileResponse(clip.storage_path, media_type="video/mp4")
+
+
+@router.get("/thumbnail/{clip_id}")
+async def get_clip_thumbnail(clip_id: str, db: DBSession):
+    from fastapi.responses import FileResponse
+    result = await db.execute(select(Clip).where(Clip.id == clip_id))
+    clip = result.scalar_one_or_none()
+    if not clip or not clip.thumbnail_path:
+        raise HTTPException(status_code=404, detail="Thumbnail not found")
+    
+    return FileResponse(clip.thumbnail_path, media_type="image/jpeg")
+
+
 @router.delete("/{clip_id}", status_code=204)
 async def delete_clip(clip_id: str, db: DBSession, user_id: CurrentUserId):
     result = await db.execute(select(Clip).where(Clip.id == clip_id))
@@ -35,3 +57,4 @@ async def delete_clip(clip_id: str, db: DBSession, user_id: CurrentUserId):
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
     await db.delete(clip)
+

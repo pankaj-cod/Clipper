@@ -1,7 +1,8 @@
 """
-Authentication routes: register, login, refresh, logout.
+Authentication routes: register, login, refresh.
 """
 from fastapi import APIRouter, HTTPException, status
+from pydantic import BaseModel
 from sqlalchemy import select
 
 from app.core.dependencies import DBSession
@@ -58,17 +59,21 @@ async def login(payload: LoginRequest, db: DBSession):
     )
 
 
+class RefreshRequest(BaseModel):
+    refresh_token: str
+
+
 @router.post("/refresh", response_model=TokenResponse)
-async def refresh_token(refresh_token: str, db: DBSession):
+async def refresh_token(payload: RefreshRequest, db: DBSession):
     from app.core.security import decode_token
     try:
-        payload = decode_token(refresh_token)
-        if payload.get("type") != "refresh":
+        token_data = decode_token(payload.refresh_token)
+        if token_data.get("type") != "refresh":
             raise ValueError("Not a refresh token")
     except ValueError as exc:
         raise HTTPException(status_code=401, detail=str(exc))
 
-    user_id = payload["sub"]
+    user_id = token_data["sub"]
     return TokenResponse(
         access_token=create_access_token(user_id),
         refresh_token=create_refresh_token(user_id),
